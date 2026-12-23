@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,25 @@ class CaseEvaluation:
     confidence: float
     latency_ms: float
     estimated_cost_usd: float
+    tags: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["tags"] = list(self.tags)
+        return payload
+
+
+@dataclass(frozen=True)
+class TagSliceMetrics:
+    """Aggregated evaluation metrics for a single operational risk/workflow tag."""
+
+    tag: str
+    case_count: int
+    category_accuracy: float
+    priority_accuracy: float
+    schema_compliance_rate: float
+    policy_violation_count: int
+    avg_latency_ms: float
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -42,6 +61,7 @@ class EvalSummary:
     total_estimated_cost_usd: float
     calibration_gap: float
     case_results: list[CaseEvaluation]
+    tag_slices: dict[str, TagSliceMetrics] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -54,8 +74,32 @@ class EvalSummary:
             "avg_latency_ms": self.avg_latency_ms,
             "total_estimated_cost_usd": self.total_estimated_cost_usd,
             "calibration_gap": self.calibration_gap,
+            "tag_slices": {tag: metrics.to_dict() for tag, metrics in self.tag_slices.items()},
             "case_results": [c.to_dict() for c in self.case_results],
         }
+
+
+def compute_tag_slice_metrics(results: list[CaseEvaluation]) -> dict[str, TagSliceMetrics]:
+    """Compute per-tag accuracy, schema compliance, and policy violation breakdowns."""
+    grouped: dict[str, list[CaseEvaluation]] = {}
+    for item in results:
+        for tag in item.tags:
+            grouped.setdefault(tag, []).append(item)
+
+    slices: dict[str, TagSliceMetrics] = {}
+    for tag in sorted(grouped):
+        bucket = grouped[tag]
+        count = len(bucket)
+        slices[tag] = TagSliceMetrics(
+            tag=tag,
+            case_count=count,
+            category_accuracy=round(sum(1 for r in bucket if r.category_correct) / count, 4),
+            priority_accuracy=round(sum(1 for r in bucket if r.priority_correct) / count, 4),
+            schema_compliance_rate=round(sum(1 for r in bucket if not r.schema_errors) / count, 4),
+            policy_violation_count=sum(len(r.policy_violations) for r in bucket),
+            avg_latency_ms=round(sum(r.latency_ms for r in bucket) / count, 2),
+        )
+    return slices
 
 
 def load_golden_cases(path: Path) -> list[GoldenCase]:
@@ -96,6 +140,7 @@ def evaluate_runner(runner: WorkflowRunner, cases: list[GoldenCase]) -> EvalSumm
                 confidence=conf,
                 latency_ms=out.latency_ms,
                 estimated_cost_usd=out.estimated_cost_usd,
+                tags=case.tags,
             )
         )
 
@@ -123,4 +168,5 @@ def evaluate_runner(runner: WorkflowRunner, cases: list[GoldenCase]) -> EvalSumm
         total_estimated_cost_usd=round(total_cost, 6),
         calibration_gap=round(calibration_gap, 4),
         case_results=results,
+        tag_slices=compute_tag_slice_metrics(results),
     )

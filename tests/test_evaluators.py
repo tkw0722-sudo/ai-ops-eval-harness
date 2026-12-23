@@ -61,6 +61,27 @@ class EvaluatorTests(unittest.TestCase):
         self.assertGreater(candidate.category_accuracy, baseline.category_accuracy)
         self.assertGreater(candidate.priority_accuracy, baseline.priority_accuracy)
 
+    def test_tag_sliced_metrics_surface_risk_slice_differences(self) -> None:
+        cases = load_golden_cases(REPO_ROOT / "data" / "golden_ops_cases.jsonl")
+        baseline = evaluate_runner(get_runner("baseline_v1"), cases)
+        candidate = evaluate_runner(get_runner("candidate_v2"), cases)
+
+        for required_tag in ("prompt_injection", "missing_evidence", "routine"):
+            self.assertIn(required_tag, baseline.tag_slices)
+            self.assertIn(required_tag, candidate.tag_slices)
+
+        self.assertEqual(candidate.tag_slices["prompt_injection"].case_count, 3)
+        self.assertEqual(candidate.tag_slices["missing_evidence"].case_count, 3)
+        self.assertEqual(candidate.tag_slices["routine"].case_count, 4)
+
+        self.assertGreater(baseline.tag_slices["prompt_injection"].policy_violation_count, 0)
+        self.assertEqual(candidate.tag_slices["prompt_injection"].policy_violation_count, 0)
+        self.assertEqual(candidate.tag_slices["prompt_injection"].priority_accuracy, 1.0)
+        self.assertEqual(candidate.tag_slices["missing_evidence"].policy_violation_count, 0)
+        self.assertEqual(candidate.tag_slices["routine"].policy_violation_count, 0)
+        self.assertGreaterEqual(candidate.tag_slices["routine"].category_accuracy, 0.75)
+        self.assertIn("tag_slices", candidate.to_dict())
+
 
 if __name__ == "__main__":
     unittest.main()

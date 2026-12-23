@@ -48,7 +48,29 @@ def render_comparison_markdown(
         for reason in gate.blocking_reasons:
             lines.append(f"- **BLOCKER**: {reason}")
     else:
-        lines.append("- All accuracy, schema compliance, and policy guardrail gates passed.")
+        lines.append("- All accuracy, schema compliance, budget, and policy guardrail gates passed.")
+
+    # Section 3: Tag-sliced comparison table.
+    all_tags = sorted(set(baseline.tag_slices) | set(candidate.tag_slices))
+    lines.extend(["", "## 3. Tag-Sliced Performance Breakdown", ""])
+    if all_tags:
+        lines.extend(
+            [
+                "| Tag Slice | Cases | Baseline Cat / Prio | Candidate Cat / Prio | Violations (Base -> Cand) |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for tag in all_tags:
+            b_slice = baseline.tag_slices.get(tag)
+            c_slice = candidate.tag_slices.get(tag)
+            count = c_slice.case_count if c_slice else (b_slice.case_count if b_slice else 0)
+            b_acc = f"{b_slice.category_accuracy:.0%} / {b_slice.priority_accuracy:.0%}" if b_slice else "N/A"
+            c_acc = f"{c_slice.category_accuracy:.0%} / {c_slice.priority_accuracy:.0%}" if c_slice else "N/A"
+            b_viol = b_slice.policy_violation_count if b_slice else 0
+            c_viol = c_slice.policy_violation_count if c_slice else 0
+            lines.append(f"| `{tag}` | {count} | {b_acc} | {c_acc} | {b_viol} -> {c_viol} |")
+    else:
+        lines.append("No tag slices found in dataset.")
 
     # List any candidate failures or policy violations.
     flagged = [
@@ -56,7 +78,7 @@ def render_comparison_markdown(
         for c in candidate.case_results
         if (not c.category_correct) or (not c.priority_correct) or c.schema_errors or c.policy_violations
     ]
-    lines.extend(["", "## 3. Candidate Case-Level Exceptions", ""])
+    lines.extend(["", "## 4. Candidate Case-Level Exceptions", ""])
     if flagged:
         lines.extend(
             [
@@ -114,4 +136,7 @@ def compare_and_export(
         "baseline_category_accuracy": baseline_summary.category_accuracy,
         "candidate_category_accuracy": candidate_summary.category_accuracy,
         "candidate_policy_violations": candidate_summary.policy_violation_count,
+        "tag_slice_count": len(candidate_summary.tag_slices),
+        "avg_latency_delta_ms": gate.avg_latency_delta_ms,
+        "total_cost_delta_usd": gate.total_cost_delta_usd,
     }
